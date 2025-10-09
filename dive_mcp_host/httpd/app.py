@@ -14,6 +14,12 @@ from dive_mcp_host.httpd.routers.model_verify import model_verify
 from dive_mcp_host.httpd.routers.openai import openai
 from dive_mcp_host.httpd.routers.tools import tools
 from dive_mcp_host.httpd.routers.documents import router as documents_router
+from dive_mcp_host.httpd.routers.auth import (
+    audit_router,
+    router as auth_router,
+    roles_router,
+    users_router,
+)
 from dive_mcp_host.httpd.server import DiveHostAPI
 
 logger = getLogger(__name__)
@@ -51,16 +57,18 @@ def create_app(
             CORSMiddleware,
             allow_origins=[service_setting.cors_origin],
             allow_credentials=True,
-            allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
-            allow_headers=[
-                "Origin",
-                "X-Requested-With",
-                "Content-Type",
-                "Accept",
-                "Authorization",
-            ],
+            allow_methods=["*"],
+            allow_headers=["*"],
         )
     app.add_middleware(BaseHTTPMiddleware, dispatch=default_state)
+
+    # Authentication routers (no prefix, already included in router definition)
+    app.include_router(auth_router)
+    app.include_router(users_router)
+    app.include_router(roles_router)
+    app.include_router(audit_router)
+
+    # Existing routers
     app.include_router(openai, prefix="/v1/openai")
     app.include_router(chat, prefix="/api/chat")
     app.include_router(tools, prefix="/api/tools")
