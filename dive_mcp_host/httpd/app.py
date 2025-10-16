@@ -1,3 +1,4 @@
+import os
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from logging import getLogger
@@ -20,6 +21,7 @@ from dive_mcp_host.httpd.routers.auth import (
     roles_router,
     users_router,
 )
+from dive_mcp_host.httpd.routers.governance import governance_router
 from dive_mcp_host.httpd.server import DiveHostAPI
 
 logger = getLogger(__name__)
@@ -52,14 +54,37 @@ def create_app(
     app.add_exception_handler(Exception, error_handler)
 
     service_setting = service_config_manager.current_setting
+
+    # Determine CORS origins (priority: config file > APP_URL env var > default)
+    # Support multiple origins for flexibility
+    cors_origins = []
+
+    # Add config file CORS origin if specified
     if service_setting and service_setting.cors_origin:
-        app.add_middleware(
-            CORSMiddleware,
-            allow_origins=[service_setting.cors_origin],
-            allow_credentials=True,
-            allow_methods=["*"],
-            allow_headers=["*"],
-        )
+        cors_origins.append(service_setting.cors_origin)
+
+    # Add APP_URL environment variable (for email links)
+    app_url = os.getenv("APP_URL")
+    if app_url and app_url not in cors_origins:
+        cors_origins.append(app_url)
+
+    # Add default localhost if no origins specified
+    if not cors_origins:
+        cors_origins.append("http://localhost:7777")
+
+    # Always ensure the default is included for local development
+    if "http://localhost:7777" not in cors_origins:
+        cors_origins.append("http://localhost:7777")
+
+    logger.info(f"Enabling CORS for origins: {', '.join(cors_origins)}")
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=cors_origins,
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
+
     app.add_middleware(BaseHTTPMiddleware, dispatch=default_state)
 
     # Authentication routers (no prefix, already included in router definition)
@@ -67,6 +92,7 @@ def create_app(
     app.include_router(users_router)
     app.include_router(roles_router)
     app.include_router(audit_router)
+    app.include_router(governance_router)
 
     # Existing routers
     app.include_router(openai, prefix="/v1/openai")
