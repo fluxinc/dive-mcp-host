@@ -28,6 +28,7 @@ class EmailService:
         self.smtp_from_email = os.getenv("SMTP_FROM_EMAIL", "noreply@example.com")
         self.smtp_from_name = os.getenv("SMTP_FROM_NAME", "Dive App")
         self.max_retries = int(os.getenv("EMAIL_MAX_RETRIES", "3"))
+        self.app_url = os.getenv("APP_URL", "http://localhost:7777")
 
     def is_configured(self) -> bool:
         """Check if SMTP is properly configured.
@@ -181,9 +182,13 @@ class EmailService:
         session: AsyncSession,
         recipient_email: str,
         temporary_password: str,
-        organization_name: str = "Dive",
+        organization_name: str,
     ) -> tuple[bool, str | None]:
         """Send a user invitation email with temporary credentials.
+
+        This method queues the email in the database but does NOT commit the session.
+        The caller is responsible for committing the transaction.
+        The email is sent immediately without waiting for queue processing.
 
         Args:
             session: Database session.
@@ -203,11 +208,11 @@ class EmailService:
             <style>
                 body {{ font-family: Arial, sans-serif; line-height: 1.6; color: #333; }}
                 .container {{ max-width: 600px; margin: 0 auto; padding: 20px; }}
-                .header {{ background-color: #2563eb; color: white; padding: 20px; text-align: center; }}
+                .header {{ background-color: #E94200; color: white; padding: 20px; text-align: center; }}
                 .content {{ padding: 20px; background-color: #f9fafb; }}
-                .credentials {{ background-color: white; padding: 15px; margin: 20px 0; border-left: 4px solid #2563eb; }}
+                .credentials {{ background-color: white; padding: 15px; margin: 20px 0; border-left: 4px solid #E94200; }}
                 .footer {{ text-align: center; padding: 20px; color: #666; font-size: 12px; }}
-                .button {{ display: inline-block; padding: 12px 24px; background-color: #2563eb; color: white; text-decoration: none; border-radius: 6px; margin: 20px 0; }}
+                .button {{ display: inline-block; padding: 12px 24px; background-color: #E94200; color: white; text-decoration: none; border-radius: 6px; margin: 20px 0; }}
             </style>
         </head>
         <body>
@@ -227,7 +232,7 @@ class EmailService:
                     <p><strong>Important:</strong> You will be required to change this password upon your first login.</p>
 
                     <p style="text-align: center;">
-                        <a href="http://localhost:7777/#/login" class="button">Log In Now</a>
+                        <a href="{self.app_url}/#/login" class="button">Log In Now</a>
                     </p>
 
                     <p><strong>First Login Instructions:</strong></p>
@@ -242,7 +247,6 @@ class EmailService:
                 </div>
                 <div class="footer">
                     <p>This is an automated message. Please do not reply to this email.</p>
-                    <p>&copy; 2025 {organization_name}. All rights reserved.</p>
                 </div>
             </div>
         </body>
@@ -260,7 +264,7 @@ Temporary Password: {temporary_password}
 IMPORTANT: You will be required to change this password upon your first login.
 
 First Login Instructions:
-1. Navigate to http://localhost:7777/#/login
+1. Navigate to {self.app_url}/#/login
 2. Enter your email and temporary password
 3. You'll be prompted to create a new password
 4. Choose a strong password (minimum 8 characters)
@@ -272,16 +276,35 @@ This is an automated message. Please do not reply to this email.
 © 2025 {organization_name}. All rights reserved.
         """
 
-        # Queue the email
-        email_queue = await self.queue_email(
-            session=session,
+        # Attempt to send immediately (synchronous SMTP, no DB operations)
+        success = self.send_email(
             recipient_email=recipient_email,
             subject=subject,
             body_html=body_html,
             body_text=body_text,
         )
 
-        # Attempt to send immediately
-        success = await self.process_queue(session, email_queue.id)
+        # Create email queue record without committing
+        email_queue = EmailQueue(
+            id=str(uuid.uuid4()),
+            recipient_email=recipient_email,
+            subject=subject,
+            body_html=body_html,
+            body_text=body_text,
+            status="sent" if success else "failed",
+            retry_count=0,
+            max_retries=self.max_retries,
+            created_at=datetime.now(UTC),
+            updated_at=datetime.now(UTC),
+            sent_at=datetime.now(UTC) if success else None,
+            error_message=None if success else "Failed to send email on first attempt",
+        )
+        session.add(email_queue)
+        # Note: NOT committing here - caller will commit
+
+        logger.info(
+            f"Email {'sent' if success else 'failed'}: "
+            f"recipient={recipient_email}, subject={subject}"
+        )
 
         return success, email_queue.id

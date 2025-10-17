@@ -26,7 +26,7 @@ class LoginResponse(BaseModel):
 class ChangePasswordRequest(BaseModel):
     """Change password request payload."""
 
-    current_password: str
+    current_password: str | None = None
     new_password: str = Field(min_length=8)
 
 
@@ -64,10 +64,9 @@ class UserCreateRequest(BaseModel):
 
 
 class UserCreateResponse(BaseModel):
-    """Create user response with temporary password."""
+    """Create user response."""
 
     user: UserResponse
-    temporary_password: str
     email_sent: bool
 
 
@@ -84,8 +83,6 @@ class RoleResponse(BaseModel):
     id: str
     name: str
     description: str | None
-    created_by: str
-    created_at: datetime
 
     model_config = ConfigDict(from_attributes=True)
 

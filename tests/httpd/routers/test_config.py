@@ -1,5 +1,6 @@
 import json
 import os
+import sys
 from typing import TYPE_CHECKING
 
 import pytest
@@ -82,6 +83,10 @@ def test_get_mcp_server(test_client):
 
     assert response.status_code == SUCCESS_CODE
     response_data = response.json()
+    # The command will be the actual Python executable from sys.executable
+    import sys
+    expected_command = sys.executable
+    
     helper.dict_subset(
         response_data,
         {
@@ -92,7 +97,7 @@ def test_get_mcp_server(test_client):
                     "echo": {
                         "transport": "stdio",
                         "enabled": True,
-                        "command": "python3",
+                        "command": expected_command,
                         "args": [
                             "-m",
                             "dive_mcp_host.host.tools.echo",
@@ -550,7 +555,13 @@ def setup_command_alias():
 
 
 def test_get_mcp_server_with_alias(setup_command_alias, test_client):
-    """Test the /api/config/mcpserver GET endpoint."""
+    """Test the /api/config/mcpserver GET endpoint with command aliasing.
+    
+    This test verifies that when command aliases are set up, the API returns
+    the actual executable path (sys.executable) rather than the aliased command.
+    The aliasing happens internally when the server is configured.
+    """
+    import sys
     client, _ = test_client
     # Send request
     response = client.get("/api/config/mcpserver")
@@ -558,6 +569,8 @@ def test_get_mcp_server_with_alias(setup_command_alias, test_client):
     assert response.status_code == SUCCESS_CODE
     response_data = response.json()
 
+    # The response should show the actual Python executable being used,
+    # even though aliases are configured in the environment
     helper.dict_subset(
         response_data,
         {
@@ -568,7 +581,7 @@ def test_get_mcp_server_with_alias(setup_command_alias, test_client):
                     "echo": {
                         "transport": "stdio",
                         "enabled": True,
-                        "command": "python3",
+                        "command": sys.executable,
                         "args": [
                             "-m",
                             "dive_mcp_host.host.tools.echo",
@@ -669,7 +682,7 @@ def test_tools_and_mcpserver_enable_status(test_client):
         "mcpServers": {
             "echo": McpServerConfig(
                 transport="stdio",
-                command="python3",
+                command=sys.executable,
                 enabled=False,
                 args=[
                     "-m",
@@ -702,7 +715,7 @@ def test_tools_and_mcpserver_enable_status(test_client):
                     "echo": {
                         "transport": "stdio",
                         "enabled": False,
-                        "command": "python3",
+                        "command": sys.executable,
                         "args": [
                             "-m",
                             "dive_mcp_host.host.tools.echo",

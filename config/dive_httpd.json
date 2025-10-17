@@ -12,5 +12,5 @@
     "checkpointer": {
         "uri": "sqlite:///db.sqlite"
     },
-    "cors_origin": "http://localhost:5173"
+    "cors_origin": "http://localhost:7777"
 }

@@ -273,9 +273,14 @@ class AuthService:
         if not user:
             raise AuthenticationError("User not found")
 
-        # Verify current password
-        if not self._verify_password(request.current_password, user.password_hash):
-            raise AuthenticationError("Current password is incorrect")
+        # If user has a temporary password, skip current password verification
+        # (they just logged in with it, so we know it's valid)
+        if not user.is_temporary_password:
+            # For non-temporary passwords, verify current password
+            if not request.current_password:
+                raise AuthenticationError("Current password is required")
+            if not self._verify_password(request.current_password, user.password_hash):
+                raise AuthenticationError("Current password is incorrect")
 
         # Update password
         new_hash = self._hash_password(request.new_password)
@@ -394,7 +399,13 @@ class AuthService:
         expiry_days = int(os.getenv("TEMP_PASSWORD_EXPIRY_DAYS", "7"))
         password_expires_at = datetime.now(UTC) + timedelta(days=expiry_days)
 
-        # Create user
+        # Try to send email (if SMTP configured) before creating user
+        # This avoids nested transaction issues
+        email_sent = await self._send_temp_password_email(
+            session, request.email, temp_password
+        )
+
+        # Create user with email delivery status
         user_id = str(uuid.uuid4())
         user = User(
             id=user_id,
@@ -404,7 +415,7 @@ class AuthService:
             roles=request.roles,
             is_temporary_password=True,
             password_expires_at=password_expires_at,
-            email_delivery_status="pending",
+            email_delivery_status="sent" if email_sent else "failed",
             created_at=datetime.now(UTC),
             updated_at=datetime.now(UTC),
         )
@@ -412,26 +423,8 @@ class AuthService:
         await session.commit()
         await session.refresh(user)
 
-        # Try to send email (if SMTP configured)
-        email_sent = await self._send_temp_password_email(
-            session, request.email, temp_password
-        )
-
-        # Update email delivery status
-        await session.execute(
-            update(User)
-            .where(User.id == user_id)
-            .values(
-                email_delivery_status="sent" if email_sent else "failed",
-                updated_at=datetime.now(UTC),
-            )
-        )
-        await session.commit()
-        await session.refresh(user)
-
         return UserCreateResponse(
             user=UserResponse.model_validate(user),
-            temporary_password=temp_password,
             email_sent=email_sent,
         )
 
@@ -457,7 +450,7 @@ class AuthService:
             return False
 
         try:
-            organization_name = os.getenv("ORGANIZATION_NAME", "Dive")
+            organization_name = os.getenv("ORGANIZATION_NAME", "Tutor")
             success, _email_queue_id = await email_service.send_invitation_email(
                 session=session,
                 recipient_email=email,
@@ -522,6 +515,10 @@ class AuthService:
         if not user:
             raise ValueError("User not found")
 
+        # Prevent modifying roles for admin users
+        if user.account_type == AccountType.ADMIN.value and request.roles is not None:
+            raise ValueError("Admin users cannot have their roles modified")
+
         # Validate roles if provided
         if request.roles is not None:
             result = await session.execute(
@@ -550,7 +547,7 @@ class AuthService:
         return UserResponse.model_validate(user)
 
     async def delete_user(self, session: AsyncSession, user_id: str) -> None:
-        """Delete user account.
+        """Delete user account and revoke all their tokens.
 
         Args:
             session: Database session.
@@ -575,6 +572,20 @@ class AuthService:
             if admin_count <= 1:
                 raise ValueError("Cannot delete the last admin user")
 
+        # Explicitly revoke all sessions/tokens for this user
+        # (This also happens automatically via CASCADE delete, but we do it
+        # explicitly for clarity and to enable logging)
+        result = await session.execute(
+            delete(Session).where(Session.user_id == user_id)
+        )
+        revoked_count = result.rowcount
+        if revoked_count > 0:
+            logger.info(
+                f"Revoked {revoked_count} active session(s) for user {user.email} "
+                f"(ID: {user_id}) during account deletion"
+            )
+
+        # Delete user (CASCADE will handle any remaining references)
         await session.delete(user)
         await session.commit()
 
@@ -671,14 +682,12 @@ class AuthService:
         self,
         session: AsyncSession,
         request: RoleCreateRequest,
-        creator_id: str,
     ) -> RoleResponse:
         """Create a new role.
 
         Args:
             session: Database session.
             request: Role creation request.
-            creator_id: ID of user creating this role.
 
         Returns:
             RoleResponse.
@@ -697,8 +706,6 @@ class AuthService:
             id=role_id,
             name=request.name,
             description=request.description,
-            created_by=creator_id,
-            created_at=datetime.now(UTC),
         )
         session.add(role)
         await session.commit()
@@ -808,33 +815,3 @@ class AuthService:
         await session.delete(role)
         await session.commit()
 
-    async def bulk_invite_users(
-        self,
-        session: AsyncSession,
-        invitations: list[UserCreateRequest],
-        creator_id: str,
-    ) -> tuple[list[UserCreateResponse], list[dict]]:
-        """Create multiple user accounts in bulk.
-
-        Args:
-            session: Database session.
-            invitations: List of user creation requests.
-            creator_id: ID of user creating these accounts (for audit).
-
-        Returns:
-            Tuple of (successful_invitations, failed_invitations).
-        """
-        successful = []
-        failed = []
-
-        for invitation in invitations:
-            try:
-                result = await self.create_user(session, invitation, creator_id)
-                successful.append(result)
-            except Exception as e:
-                failed.append({
-                    "email": invitation.email,
-                    "error": str(e),
-                })
-
-        return successful, failed

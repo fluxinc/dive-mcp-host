@@ -43,14 +43,14 @@ def test_list_chat_with_sort_by(test_client: tuple[TestClient, DiveHostAPI]):
     test_chat_id_2 = str(uuid.uuid4())
     response = client.post(
         "/api/chat",
-        data={"message": "Hello World 22222", "chatId": test_chat_id_2},
+        data={"message": "Hello World 22222", "chatId": test_chat_id_2, "sessionId": "test-session"},
     )
     assert response.status_code == SUCCESS_CODE
 
     # create another message
     response = client.post(
         "/api/chat",
-        data={"message": "Hello World in old chat", "chatId": TEST_CHAT_ID},
+        data={"message": "Hello World in old chat", "chatId": TEST_CHAT_ID, "sessionId": "test-session"},
     )
     assert response.status_code == SUCCESS_CODE
 
@@ -175,10 +175,14 @@ def test_delete_chat(test_client):
 
     chat_id = uuid.uuid4()
     # create a chat
-    client.post("/api/chat", data={"message": "Hello, world!", "chatId": chat_id})
+    client.post("/api/chat", data={"message": "Hello, world!", "chatId": chat_id, "sessionId": "test-session"})
 
-    # Send request
-    response = client.delete(f"/api/chat/{chat_id}")
+    # Send request (DELETE with JSON body)
+    response = client.request(
+        method="DELETE",
+        url=f"/api/chat/{chat_id}",
+        json={"sessionId": "test-session"}
+    )
 
     # Verify response status code
     assert response.status_code == SUCCESS_CODE
@@ -208,7 +212,7 @@ def test_abort_chat(test_client):
     def create_chat():
         response = client.post(
             "/api/chat",
-            data={"message": "long long time", "chatId": fake_id},
+            data={"message": "long long time", "chatId": fake_id, "sessionId": "test-session"},
         )
         line = next(response.iter_lines())
         message = json.loads(line[5:])["message"]  # type: ignore
@@ -237,6 +241,7 @@ def test_create_chat(test_client):
             "chatId": chat_id,
             "message": "test message",
             "filepaths": ["test_path.txt"],
+            "sessionId": "test-session",
         },
         files={"files": ("test.txt", test_file, "text/plain")},
     )
@@ -284,6 +289,7 @@ def test_edit_chat(test_client):
         data={
             "chatId": test_chat_id,
             "message": "test message",
+            "sessionId": "test-session",
         },
         files={"files": ("test.txt", test_file, "text/plain")},
     )
@@ -319,6 +325,7 @@ def test_edit_chat(test_client):
             "chatId": test_chat_id,
             "messageId": user_message_id,
             "content": "edited message",
+            "sessionId": "test-session",
         },
         files={"files": ("test_edit.txt", test_file, "text/plain")},
     )
@@ -373,7 +380,7 @@ def test_edit_chat_missing_params(test_client):
     )
     assert response.status_code == BAD_REQUEST_CODE
     body = response.json()
-    assert "Chat ID and Message ID are required" in body["message"]  # type: ignore
+    assert "Chat ID, Message ID and Session ID are required" in body["message"]  # type: ignore
 
 
 def test_retry_chat(test_client):  # noqa: C901, PLR0915
@@ -396,6 +403,7 @@ def test_retry_chat(test_client):  # noqa: C901, PLR0915
         json={
             "chatId": TEST_CHAT_ID,
             "messageId": message_id,
+            "sessionId": "test-session",
         },
     )
 
@@ -449,6 +457,7 @@ def test_retry_chat(test_client):  # noqa: C901, PLR0915
         json={
             "chatId": TEST_CHAT_ID,
             "messageId": message_id,
+            "sessionId": "test-session",
         },
     )
 
@@ -502,6 +511,7 @@ def test_retry_chat_with_files(test_client):
         data={
             "chatId": test_chat_id,
             "message": "message with files",
+            "sessionId": "test-session",
         },
         files={"files": ("test.txt", test_file, "text/plain")},
     )
@@ -532,6 +542,7 @@ def test_retry_chat_with_files(test_client):
         json={
             "chatId": test_chat_id,
             "messageId": ai_message_id,
+            "sessionId": "test-session",
         },
     )
 
@@ -584,7 +595,7 @@ def test_retry_chat_missing_params(test_client):
 
     body = response.json()
     # Verify the exception message
-    assert "Chat ID and Message ID are required" in body.get("message")
+    assert "Chat ID, Message ID and Session ID are required" in body.get("message")
 
 
 def test_chat_with_tool_calls(test_client, monkeypatch):  # noqa: C901, PLR0912, PLR0915
@@ -844,7 +855,7 @@ def test_chat_with_tool_calls(test_client, monkeypatch):  # noqa: C901, PLR0912,
 
     # Make the request
     response = client.post(
-        "/api/chat", data={"chatId": chat_id, "message": "Calculate 2+2"}
+        "/api/chat", data={"chatId": chat_id, "message": "Calculate 2+2", "sessionId": "test-session"}
     )
 
     # Extract and parse the JSON data
@@ -967,7 +978,7 @@ def test_chat_error(test_client, monkeypatch):
         mock_process_chat,
     )
     response = client.post(
-        "/api/chat", data={"chatId": "test_chat_id", "message": "Calculate 2+2"}
+        "/api/chat", data={"chatId": "test_chat_id", "message": "Calculate 2+2", "sessionId": "test-session"}
     )
     assert response.status_code == SUCCESS_CODE
 

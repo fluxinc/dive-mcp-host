@@ -84,11 +84,6 @@ class User(Base):
         passive_deletes=True,
         uselist=True,
     )
-    created_roles: Mapped[list["Role"]] = relationship(
-        back_populates="creator",
-        passive_deletes=True,
-        uselist=True,
-    )
 
 
 class Role(Base):
@@ -98,8 +93,6 @@ class Role(Base):
         id: Role UUID.
         name: Role name (unique).
         description: Optional role description.
-        created_by: User ID who created this role.
-        created_at: Role creation timestamp.
     """
 
     __tablename__ = "auth_roles"
@@ -111,21 +104,6 @@ class Role(Base):
     )
     name: Mapped[str] = mapped_column(Text(), unique=True, nullable=False, index=True)
     description: Mapped[str | None] = mapped_column(Text(), nullable=True)
-    created_by: Mapped[str] = mapped_column(
-        ForeignKey("auth_users.id", ondelete="CASCADE"),
-        nullable=False,
-    )
-    created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True).with_variant(Text(), "sqlite"),
-        nullable=False,
-    )
-
-    # Relationships
-    creator: Mapped["User"] = relationship(
-        foreign_keys=created_by,
-        back_populates="created_roles",
-        passive_deletes=True,
-    )
 
 
 class Session(Base):

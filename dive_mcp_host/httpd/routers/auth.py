@@ -15,8 +15,6 @@ from ..database.auth_schemas import (
     AuditLogResponse,
     ChangePasswordRequest,
     FirstUserSignupRequest,
-    InvitationBulkResponse,
-    InvitationResult,
     LoginRequest,
     LoginResponse,
     RoleCreateRequest,
@@ -24,7 +22,6 @@ from ..database.auth_schemas import (
     RoleUpdateRequest,
     UserCreateRequest,
     UserCreateResponse,
-    UserInviteBulkRequest,
     UserResponse,
     UserUpdateRequest,
 )
@@ -69,7 +66,7 @@ def _get_or_generate_jwt_secret() -> str:
         # Look for .env file in common locations
         env_paths = [
             Path.cwd() / ".env",  # Current working directory
-            Path(__file__).parent.parent.parent.parent.parent / ".env",  # Project root
+            Path(__file__).parent.parent.parent.parent.parent.parent / ".env",  # Project root
         ]
 
         for env_path in env_paths:
@@ -262,22 +259,56 @@ async def list_users(
     return await auth_service.list_users(session)
 
 
-@users_router.post("", response_model=UserCreateResponse)
-async def create_user(
-    request: UserCreateRequest,
+@users_router.post("", response_model=list[UserCreateResponse])
+async def create_users(
+    request: list[UserCreateRequest] | UserCreateRequest,
     admin: UserResponse = Depends(require_admin),
     session: AsyncSession = Depends(get_db_session),
     auth_service: AuthService = Depends(get_auth_service),
-) -> UserCreateResponse:
-    """Create a new user account (admin only).
+) -> list[UserCreateResponse]:
+    """Create one or more user accounts (admin only).
 
-    Returns the created user and temporary password.
-    Admin should provide the password to the user manually.
+    Accepts either a single UserCreateRequest or a list of UserCreateRequest objects.
+    Returns a list of created users with temporary passwords.
+    Emails are sent to all created users automatically.
     """
-    try:
-        return await auth_service.create_user(session, request, admin.id)
-    except ValueError as e:
-        raise HTTPException(status_code=400, detail=str(e)) from e
+    from ..services.audit_service import AuditService
+
+    # Normalize to list
+    requests = [request] if isinstance(request, UserCreateRequest) else request
+
+    results = []
+    for user_request in requests:
+        try:
+            # Create user
+            user_response = await auth_service.create_user(session, user_request, admin.id)
+            results.append(user_response)
+
+            # Log audit event
+            await AuditService.log_action(
+                session=session,
+                admin_id=admin.id,
+                action="user_invited",
+                target_user_id=user_response.user.id,
+                target_email=user_response.user.email,
+                details={
+                    "account_type": user_response.user.account_type,
+                    "roles": user_response.user.roles,
+                    "email_sent": user_response.email_sent,
+                },
+            )
+        except ValueError as e:
+            # Log failed invitation
+            await AuditService.log_action(
+                session=session,
+                admin_id=admin.id,
+                action="user_invitation_failed",
+                target_email=user_request.email,
+                details={"error": str(e)},
+            )
+            raise HTTPException(status_code=400, detail=str(e)) from e
+
+    return results
 
 
 @users_router.get("/{user_id}", response_model=UserResponse)
@@ -351,7 +382,7 @@ async def create_role(
 ) -> RoleResponse:
     """Create a new role (admin only)."""
     try:
-        return await auth_service.create_role(session, request, admin.id)
+        return await auth_service.create_role(session, request)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e)) from e
 
@@ -398,84 +429,6 @@ async def delete_role(
         return {"message": "Role deleted successfully"}
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e)) from e
-
-
-# ===========================
-# Bulk Invitation Endpoints (Admin Only)
-# ===========================
-
-
-@users_router.post("/invite-bulk", response_model=InvitationBulkResponse)
-async def bulk_invite_users(
-    request: UserInviteBulkRequest,
-    admin: UserResponse = Depends(require_admin),
-    session: AsyncSession = Depends(get_db_session),
-    auth_service: AuthService = Depends(get_auth_service),
-) -> InvitationBulkResponse:
-    """Bulk invite users (admin only).
-
-    Creates multiple user accounts and sends invitation emails.
-    Returns detailed results for each invitation attempt.
-    """
-    from ..services.audit_service import AuditService
-
-    # Process bulk invitations
-    successful, failed = await auth_service.bulk_invite_users(
-        session, request.invitations, admin.id
-    )
-
-    # Build results list
-    results = []
-
-    for success_item in successful:
-        results.append(
-            InvitationResult(
-                email=success_item.user.email,
-                success=True,
-                user_id=success_item.user.id,
-                temporary_password=success_item.temporary_password,
-                email_sent=success_item.email_sent,
-            )
-        )
-
-        # Log audit event
-        await AuditService.log_action(
-            session=session,
-            admin_id=admin.id,
-            action="user_invited",
-            target_user_id=success_item.user.id,
-            target_email=success_item.user.email,
-            details={
-                "account_type": success_item.user.account_type,
-                "roles": success_item.user.roles,
-                "email_sent": success_item.email_sent,
-            },
-        )
-
-    for failed_item in failed:
-        results.append(
-            InvitationResult(
-                email=failed_item["email"],
-                success=False,
-                error_message=failed_item["error"],
-            )
-        )
-
-        # Log failed invitation
-        await AuditService.log_action(
-            session=session,
-            admin_id=admin.id,
-            action="user_invitation_failed",
-            target_email=failed_item["email"],
-            details={"error": failed_item["error"]},
-        )
-
-    return InvitationBulkResponse(
-        total=len(results),
-        successful=len(successful),
-        failed=len(failed),
-        results=results,
-    )
 
 
 # ===========================

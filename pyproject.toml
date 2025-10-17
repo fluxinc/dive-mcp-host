@@ -45,6 +45,15 @@ dependencies = [
     "crawl4ai>=0.6.3",
     "httpx>=0.27.2",
     "beautifulsoup4>=4.12.3",
+    "bcrypt>=4.0.0",
+    "pyjwt>=2.8.0",
+    "email-validator>=2.0.0",
+    "pytest>=8.3.5",
+    "pluggy>=1.5.0",
+    "coverage>=7.10.7",
+    "pytest-cov>=7.0.0",
+    "pytest-async>=0.1.1",
+    "pytest-asyncio>=0.25.3",
 ]
 classifiers = [
     "Programming Language :: Python :: 3",
