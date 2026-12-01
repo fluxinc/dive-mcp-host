@@ -15,6 +15,8 @@ from pydantic import BaseModel
 from starlette.datastructures import State
 
 from dive_mcp_host.httpd.conf.prompt import PromptKey
+from dive_mcp_host.httpd.phone_prompt import phone_prompt
+from dive_mcp_host.host.prompt import default_system_prompt
 from dive_mcp_host.httpd.database.models import (
     Message,
     NewMessage,
@@ -146,6 +148,7 @@ class ChatProcessor:
         self.app = app
         self.request_state = request_state
         self.stream = stream
+        self.phone_reply = False
         self.store: Store = app.store
         self.dive_host: DiveMcpHost = app.dive_host["default"]
         self._str_output_parser = StrOutputParser()
@@ -447,6 +450,17 @@ class ChatProcessor:
             PromptKey.SYSTEM
         ):
             prompt = system_prompt
+
+        if self.phone_reply:
+            content = messages[-1].content if messages else ""
+            question = content if isinstance(content, str) else " ".join(
+                part["text"] for part in content if isinstance(part, dict) and part.get("type") == "text"
+            )
+            style = await asyncio.to_thread(phone_prompt, question)
+            if callable(prompt):
+                messages = [*messages, SystemMessage(content=style)]
+            else:
+                prompt = (prompt or default_system_prompt()) + "\n\n" + style.replace("{", "{{").replace("}", "}}")
 
         chat = self.dive_host.chat(
             chat_id=chat_id,

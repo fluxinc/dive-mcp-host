@@ -130,6 +130,7 @@ async def create_chat(  # noqa: PLR0913
     async def process() -> None:
         async with stream:
             processor = ChatProcessor(app, request.state, stream)
+            processor.phone_reply = request.headers.get("x-tutor-reply-format") == "speech"
             await processor.handle_chat(chat_id, query_input, None, session_id=session_id)
 
     stream.add_task(process)
