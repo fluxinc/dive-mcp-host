@@ -48,3 +48,7 @@ model_config.json
 
 # Managed by the parent Gnit workspace
 /RAG-mcp-server/
+
+# Versioned Docker runtime defaults
+!/config/model_config.json
+!/config/mcp_config.json

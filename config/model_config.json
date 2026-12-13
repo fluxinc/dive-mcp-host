@@ -1,0 +1,13 @@
+{
+  "activeProvider": "openai",
+  "enableTools": true,
+  "configs": {
+    "openai": {
+      "topP": 0.5,
+      "model": "gpt-4o-mini",
+      "temperature": 0.2,
+      "modelProvider": "openai"
+    }
+  },
+  "disableDiveSystemPrompt": false
+}
