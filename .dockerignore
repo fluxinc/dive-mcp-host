@@ -1,2 +1,9 @@
 mcp_config.json
 model_config.json
+.venv/
+**/node_modules/
+cache/
+htmlcov/
+upload/
+*.sqlite*
+*.db
